@@ -96,7 +96,6 @@ try {
     & cl.exe @opts /LD ../main.cpp "/Fe:$dlls/main.dll" /link /IMPLIB:main.lib $importLibrary user32.lib Xinput9_1_0.lib
     if ($LASTEXITCODE) {throw 'DLL compilation failed'}
     New-Item -ItemType File -Force -Path "$package/enabled.txt" | Out-Null
-    Copy-Item ../config.ini,../README.md $package
+    Copy-Item ../config.ini,../README.md,../INSTALL.md $package
     Compress-Archive -Path $package -DestinationPath "$package.zip" -Force
 } finally { Pop-Location }
-
