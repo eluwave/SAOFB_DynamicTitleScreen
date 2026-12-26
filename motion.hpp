@@ -3,7 +3,7 @@
 #include <cmath>
 
 struct Settings {
-    bool enabled=true, mouse=true, controller=false, drift=true, entrance=true;
+    bool enabled=true, quietTitle=true, mouse=true, controller=false, drift=true, entrance=true;
     float strength=.018f, speed=3, zoom=1.05f, breathing=.015f, frequency=.15f;
     float amplitude=.005f, duration=3;
 };

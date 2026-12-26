@@ -92,10 +92,10 @@ try {
     & cl.exe /nologo /EHsc /std:c++17 /O2 ../tests.cpp /Fe:checks.exe
     if ($LASTEXITCODE) {throw 'Test compilation failed'}
     & ./checks.exe
-    if ($LASTEXITCODE) {throw 'Motion tests failed'}
+    if ($LASTEXITCODE) {throw 'DynamicTitleScreen tests failed'}
     & cl.exe @opts /LD ../main.cpp "/Fe:$dlls/main.dll" /link /IMPLIB:main.lib $importLibrary user32.lib Xinput9_1_0.lib
     if ($LASTEXITCODE) {throw 'DLL compilation failed'}
     New-Item -ItemType File -Force -Path "$package/enabled.txt" | Out-Null
-    Copy-Item ../config.ini,../README.md,../INSTALL.md $package
+    Copy-Item ../config.ini,../README.md,../INSTALL.md,../CHANGELOG.md $package
     Compress-Archive -Path $package -DestinationPath "$package.zip" -Force
 } finally { Pop-Location }

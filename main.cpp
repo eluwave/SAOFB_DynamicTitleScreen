@@ -13,6 +13,8 @@
 #include <Unreal/UEngine.hpp>
 #include <Unreal/Core/Containers/Array.hpp>
 #include "motion.hpp"
+#include "music.hpp"
+#include <Unreal/AGameModeBase.hpp>
 
 extern "C" IMAGE_DOS_HEADER __ImageBase;
 using namespace RC;
@@ -36,6 +38,7 @@ Settings readSettings() {
         }
     };
     read(L"Enabled",s.enabled);
+    read(L"QuietTitle",s.quietTitle);
     read(L"MouseParallax",s.mouse);
     read(L"Controller",s.controller);
     read(L"IdleDrift",s.drift);
@@ -55,6 +58,71 @@ UObject* child(UObject* obj,const wchar_t* name) {
 }
 class DynamicTitleScreen final : public CppUserModBase {
     Settings settings{};
+    TitleMusic music{};
+    Hook::GlobalCallbackId initHook{};
+    UObject* category{};
+    UFunction *pauseFn{}, *pausedFn{}, *volumeFn{}, *setVolumeFn{};
+    struct PauseArgs { FString name{L"MainBGM"}; bool value{}; };
+    struct VolumeArgs { FString name{L"MainBGM"}; float value{}; };
+    static_assert(sizeof(FString)==16);
+
+    static bool query(UObject* obj,const wchar_t* name) {
+        auto fn=obj?obj->GetFunctionByNameInChain(name):nullptr;
+        bool value{};
+        if(fn) obj->ProcessEvent(fn,&value);
+        return value;
+    }
+    void holdMusic() {
+        PauseArgs args;
+        category->ProcessEvent(pausedFn,&args);
+        if(args.value) return;
+        args.value=true;
+        category->ProcessEvent(pauseFn,&args);
+        music.owned=true;
+        args.value=false;
+        category->ProcessEvent(pausedFn,&args);
+        if(!args.value) {
+            VolumeArgs mute;
+            category->ProcessEvent(setVolumeFn,&mute);
+        }
+    }
+    void releaseMusic() {
+        if(music.owned) {
+            PauseArgs resume;
+            category->ProcessEvent(pauseFn,&resume);
+            music.owned=false;
+        }
+        music.active=false;
+        Output::send<LogLevel::Normal>(STR("[DynamicTitleScreen] QuietTitle released.\n"));
+    }
+    void initMusic(AGameModeBase* mode) {
+        if(music.active) releaseMusic();
+        if(music.started || !mode || mode->GetFullName().find(L"/Game/Product/Map/Title/LV_Title.")==StringType::npos) return;
+        music.started=true;
+        category=UObjectGlobals::StaticFindObject<UObject*>(nullptr,nullptr,STR("/Script/CriWareRuntime.Default__AtomCategory"));
+        if(category) {
+            pauseFn=category->GetFunctionByNameInChain(L"PauseByName");
+            pausedFn=category->GetFunctionByNameInChain(L"IsPausedByName");
+            volumeFn=category->GetFunctionByNameInChain(L"GetVolumeByName");
+            setVolumeFn=category->GetFunctionByNameInChain(L"SetVolumeByName");
+        }
+        if(!pauseFn || !pausedFn || !volumeFn || !setVolumeFn) {
+            Output::send<LogLevel::Warning>(STR("[DynamicTitleScreen] QuietTitle unavailable.\n"));
+            return;
+        }
+        music.active=true;
+        holdMusic();
+        Output::send<LogLevel::Normal>(STR("[DynamicTitleScreen] QuietTitle started.\n"));
+    }
+    void updateMusic(UObject* title, ULONGLONG now) {
+        bool visible=query(title,L"IsInViewport") && query(child(title,L"PressStart"),L"IsVisible");
+        VolumeArgs mix;
+        if(music.seen && !visible) category->ProcessEvent(volumeFn,&mix);
+        if(music.ready(now,visible,music.seen && !visible && query(child(title,L"Menu"),L"IsVisible"),mix.value)) {
+            Output::send<LogLevel::Normal>(STR("[DynamicTitleScreen] QuietTitle handoff after {} ms, volume {}.\n"),now-music.closedAt,mix.value);
+            releaseMusic();
+        } else holdMusic();
+    }
     Motion motion{};
     Hook::GlobalCallbackId hook{};
     UObject* library{};
@@ -90,10 +158,12 @@ class DynamicTitleScreen final : public CppUserModBase {
     }
     void update(UEngine* engine,float dt) {
         auto now=GetTickCount64();
-        if(now<nextCheck || !engine || !std::isfinite(dt)) return;
+        if((!music.active && now<nextCheck) || !engine || !std::isfinite(dt)) return;
         auto client=child(engine,L"GameViewport");
         auto mode=child(child(client,L"World"),L"AuthorityGameMode");
         auto title=child(child(mode,L"m_state_actor"),L"m_title_widget");
+        if(music.active) updateMusic(title,now);
+        if(now<nextCheck) return;
         auto bg=title && title->GetClassPrivate()->GetName()==L"WBP_TitleWidget_C"?child(title,L"bg"):nullptr;
         if(!bg || bg->GetClassPrivate()->GetName()!=L"Image") {
             active=0;
@@ -120,8 +190,11 @@ class DynamicTitleScreen final : public CppUserModBase {
         bg->ProcessEvent(set,&transform);
     }
 public:
-    DynamicTitleScreen(){ ModName=STR("DynamicTitleScreen"); ModVersion=STR("1.0.0"); }
-    ~DynamicTitleScreen() override { if(hook) Hook::UnregisterCallback(hook); }
+    DynamicTitleScreen(){ ModName=STR("DynamicTitleScreen"); ModVersion=STR("1.1.0"); }
+    ~DynamicTitleScreen() override {
+        if(initHook) Hook::UnregisterCallback(initHook);
+        if(hook) Hook::UnregisterCallback(hook);
+    }
     void on_unreal_init() override {
         settings=readSettings();
         if(!settings.enabled) return;
@@ -130,6 +203,10 @@ public:
             hook=Hook::RegisterEngineTickPostCallback([this](Hook::TCallbackIterationData<void>&,UEngine* engine,float dt,bool idle){
                 if(!idle) update(engine,dt);
             },{false,false,STR("DynamicTitleScreen"),STR("TitleMotion")});
+        if(hook && settings.quietTitle)
+            initHook=Hook::RegisterInitGameStatePostCallback([this](Hook::TCallbackIterationData<void>&,AGameModeBase* mode){
+                initMusic(mode);
+            },{false,false,STR("DynamicTitleScreen"),STR("QuietTitle")});
         if(!hook) Output::send<LogLevel::Warning>(STR("[DynamicTitleScreen] Missing UMG library or engine tick.\n"));
     }
 };
