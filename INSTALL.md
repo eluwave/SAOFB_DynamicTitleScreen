@@ -2,7 +2,7 @@
 
 ## Installation
 
-If you use standalone QuietTitle, disable it first. Version 1.1.0 includes the fix in the DLL. Keep your existing config when upgrading to preserve your animation settings.
+If you use standalone QuietTitle, disable it first. Version 1.1.0 and later include the fix in the DLL. Keep your existing config when upgrading to preserve your animation settings.
 
 1. Close the game. Install UE4SS if needed. The DLL was built against [UE4SS experimental ba9c1253](https://github.com/UE4SS-RE/RE-UE4SS/commit/ba9c125346c8fc309837a19414da7993dceaca30), Game Shipping x64. Other UE4SS builds may be incompatible.
 2. Extract `DynamicTitleScreen.zip` into `SAOFB/Binaries/Win64/ue4ss/Mods/`. Check that `DynamicTitleScreen/dlls/main.dll` and `DynamicTitleScreen/enabled.txt` are there.
@@ -23,7 +23,7 @@ Edit `DynamicTitleScreen/config.ini` with the game closed.
 | Setting | Default | Effect |
 | --- | --- | --- |
 | Enabled | true | Master switch |
-| QuietTitle | true | Pause music on the first Press Any Button screen and through the transition to the menu |
+| QuietTitle | true | Apply remembered music and effects levels on each title load |
 | MouseParallax | true | Follow cursor movement |
 | Controller | false | Let the first XInput right stick take over while deflected |
 | ParallaxStrength | 0.018 | Maximum cursor travel as a fraction of viewport width and height |
@@ -38,15 +38,22 @@ Edit `DynamicTitleScreen/config.ini` with the game closed.
 
 For **mouse movement only**, set `IdleDrift=false`, `EntranceAnimation=false` and `BreathingZoom=0`. For less cropping, try `BaseZoom=1.03` and `ParallaxStrength=0.01`. Travel is capped by the available zoom margin.
 
-## Startup music
+## Title audio
 
-QuietTitle affects music only. The first prompt is silent at every music setting. At 0%, the pause ends as soon as the game reports zero volume after input. For nonzero volume, playback resumes once the menu is visible and at least two seconds have passed since the prompt closed. A ten-second fallback covers custom menus. The mod leaves your save file untouched.
+QuietTitle applies the last known music and effects levels as soon as the title level initializes, including after `open LV_Title`. The confirmation sound plays at the effects level. Voices are unchanged.
 
-Search `UE4SS.log` for `[DynamicTitleScreen] QuietTitle` to check the handoff time and volume.
+The game reports full-volume defaults until you confirm the prompt. After the menu opens, the mod reads the music and effects settings from the loaded save profile and remembers them in `audio.ini` beside `config.ini`. It never edits your save. On a fresh install without cached levels, both start at zero until the game loads your settings. To supply initial levels yourself, use two numbers from 0 to 1 in music, effects order. For example, for both sliders at 1 out of 10, use
+
+```ini
+[Title]
+Levels=0.1 0.1
+```
+
+Search `UE4SS.log` for `QuietTitle applied` to see the startup levels.
 
 ## Build from source
 
-Use PowerShell, Git, MSVC x64 and a matching UE4SS source checkout with submodules initialized and generated headers present. The script downloads missing header dependencies, runs the motion and startup music tests and builds `dist/DynamicTitleScreen.zip`.
+Use PowerShell, Git, MSVC x64 and a matching UE4SS source checkout with submodules initialized and generated headers present. The script downloads missing header dependencies, runs the motion and title audio tests and builds `dist/DynamicTitleScreen.zip`.
 
 ```powershell
 ./build.ps1 -Ue4ssSource "C:/path/to/RE-UE4SS" -Ue4ssDll "C:/path/to/ue4ss/UE4SS.dll"

@@ -1,8 +1,8 @@
 # SAOFB_DynamicTitleScreen
 
-Standalone UE4SS mod for **SAO: Fatal Bullet** that adds mouse parallax, idle drift and a gentle zoom to the title screen. Works with custom backgrounds that use the original title widget.
+Dynamic Title Screen adds mouse or right-stick parallax, idle drift and gentle zoom to **Sword Art Online: Fatal Bullet**. It works with custom backgrounds that use the original title widget.
 
-Includes QuietTitle to prevent loud music at startup. See the [changelog](CHANGELOG.md).
+QuietTitle remembers your music and sound effect volumes and applies them as soon as the title screen loads. On the first launch without saved levels, both stay silent until the game loads your profile. See the [changelog](CHANGELOG.md).
 
 See [INSTALL.md](INSTALL.md) for installation, settings and build instructions.
 

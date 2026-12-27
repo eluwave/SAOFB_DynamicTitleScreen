@@ -5,20 +5,28 @@
 int main() {
     Settings s;
     assert(s.quietTitle);
-    for(float level : {0.f,.35f,1.f}) {
-        TitleMusic music;
-        assert(!music.ready(0,false,false,0));
-        assert(!music.ready(10,true,false,1));
-        for(int ms=0;ms<500;++ms) assert(!music.ready(20+ms,false,true,1));
-        assert(music.ready(520,false,true,level)==(level==0));
-        assert(music.ready(2020,false,true,level));
+    TitleAudio audio;
+    assert(!Levels().matches({.1f,.1f}));
+    for(Levels levels : {Levels{.1f,.1f},Levels{0,.4f},Levels{1,0}}) {
+        audio.saved=levels;
+        audio.enter(true);
+        audio.observeMenu(0,false,false);
+        audio.observeMenu(10,true,true);
+        assert(!audio.sample(12,{1,1}));
+        assert(audio.applying && audio.saved.matches(levels));
+        audio.observeMenu(15,false,false);
+        assert(audio.seen && !audio.tracking);
+        audio.observeMenu(20,false,true);
+        assert(!audio.applying && audio.tracking);
+        assert(!audio.sample(500,{1,1}));
+        assert(!audio.sample(1020,{.2f,.3f}));
+        assert(audio.sample(1270,{.2f,.3f}));
+        assert(!audio.sample(1520,{2,-1}));
+        audio.enter(false);
+        assert(audio.tracking && !audio.applying);
+        audio.enter(true);
+        assert(!audio.tracking && audio.saved.matches({.2f,.3f}));
     }
-    TitleMusic custom;
-    assert(!custom.ready(0,true,false,1));
-    assert(!custom.ready(1,false,false,1));
-    assert(!custom.ready(9999,true,false,1));
-    assert(!custom.ready(10001,false,false,1));
-    assert(custom.ready(20001,false,false,1));
     puts("QuietTitle checks passed");
     Motion m;
     for (auto size : {Point{1920,1080},Point{3440,1440},Point{1280,1024}}) {
