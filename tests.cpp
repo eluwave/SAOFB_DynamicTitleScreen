@@ -27,6 +27,43 @@ int main() {
         audio.enter(true);
         assert(!audio.tracking && audio.saved.matches({.2f,.3f}));
     }
+    // Cold boot, confirmation gap, and fast travel before the next cache sample.
+    TitleAudio boot;
+    boot.beforeTravel({1,1});
+    boot.enter(true);
+    assert(boot.target.matches({0,0}));
+    boot.observeMenu(0,true,false);
+    boot.observeMenu(1,false,false);
+    boot.transition({1,1});
+    assert(boot.target.matches({0,0}));
+    boot.transition({0,.1f});
+    assert(boot.target.matches({0,.1f}));
+    boot.observeMenu(2,false,true);
+    boot.transition({1,1});
+    assert(boot.waiting && boot.target.matches({0,.1f}));
+    boot.transition({0,.1f});
+    assert(!boot.waiting);
+    boot.beforeTravel({.1f,0});
+    boot.enter(true);
+    assert(boot.target.matches({.1f,0}) && boot.saved.matches({0,0}));
+    boot.beforeTravel({1,1});
+    boot.enter(true);
+    assert(boot.target.matches({0,0}));
+    boot.observeMenu(10,false,true);
+    assert(!boot.sample(1010,{1,1}) && boot.waiting);
+    assert(boot.sample(1260,{1,1}) && !boot.waiting && boot.target.matches({1,1}));
+    TitleAudio early;
+    early.enter(true);
+    assert(!early.acceptEarly({1,1}) && !early.acceptEarly({-1,0}));
+    assert(early.acceptEarly({0,.1f}));
+    early.observeMenu(10,true,false);
+    assert(!early.acceptEarly({.8f,.8f}));
+    early.observeMenu(20,false,true);
+    early.transition({0,.1f});
+    early.transition({1,1});
+    assert(early.waiting && early.target.matches({0,.1f}));
+    assert(!early.sample(1020,{0,.1f}));
+    assert(early.sample(1270,{0,.1f}) && !early.waiting);
     puts("QuietTitle checks passed");
     Motion m;
     for (auto size : {Point{1920,1080},Point{3440,1440},Point{1280,1024}}) {

@@ -64,7 +64,7 @@ class DynamicTitleScreen final : public CppUserModBase {
     Settings settings{};
     TitleAudio audio{};
     std::filesystem::path cache=modFolder()/L"audio.ini";
-    Hook::GlobalCallbackId initHook{};
+    Hook::GlobalCallbackId initHook{}, travelHook{};
     UObject* category{};
     UFunction *volumeFn{}, *setVolumeFn{};
     struct VolumeArgs { FString name; float value{}; };
@@ -92,6 +92,50 @@ class DynamicTitleScreen final : public CppUserModBase {
         levels={*bgm->ContainerPtrToValuePtr<float>(data),*se->ContainerPtrToValuePtr<float>(data)};
         return levels.valid();
     }
+    // Steam 1.9.0 only. Check both the entry jump and its destination before
+    // using the supervisor's unreflected task and state fields.
+    using RequestLoad = void(*)(UObject*, bool);
+    static RequestLoad nativeLoader() {
+        auto base=reinterpret_cast<const unsigned char*>(GetModuleHandleW(nullptr));
+        auto dos=reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
+        auto nt=reinterpret_cast<const IMAGE_NT_HEADERS*>(base+dos->e_lfanew);
+        if(nt->FileHeader.TimeDateStamp!=0x5e0517a6 || nt->OptionalHeader.SizeOfImage!=0xfa65000 ||
+           memcmp(base+0x53f280,"\xe9\x8b\x3c\x00\x06",5) ||
+           memcmp(base+0x6542f10,"\x48\x89\x5c\x24\x08\x57\x48\x83\xec\x20\x48\x83\xb9\xb0\x04\x00\x00\x00",18))
+            return nullptr;
+        return reinterpret_cast<RequestLoad>(uintptr_t(base)+0x53f280);
+    }
+    bool attempted{}, loading{};
+    void preload(UEngine* engine,UObject* actor) {
+        if(!audio.applying || audio.seen || (attempted && !loading)) return;
+        if(!actor || actor->GetClassPrivate()->GetName()!=L"BP_AdvertiseState_C") {
+            if(loading && actor) loading=false;
+            return;
+        }
+        auto request=nativeLoader();
+        if(!request) { attempted=true; return; }
+        auto sup=child(child(engine,L"GameSingleton"),L"m_save_game_supervisor");
+        if(!sup || sup->GetClassPrivate()->GetName()!=L"VGSaveGameSupervisor" ||
+           !child(sup,L"m_world_context") || !child(sup,L"m_save_game")) return;
+        auto raw=reinterpret_cast<const unsigned char*>(sup);
+        if(*reinterpret_cast<const uintptr_t*>(raw+0x4b0) ||
+           *reinterpret_cast<const unsigned*>(raw+0x48)!=3) return;
+        Levels levels;
+        if(!profileLevels(engine,levels)) return;
+        if(!attempted) {
+            attempted=true;
+            if(!levels.matches({1,1})) return;
+            request(sup,true);
+            loading=true;
+            return;
+        }
+        loading=false;
+        if(!audio.acceptEarly(levels)) return;
+        apply(L"MainBGM",levels.bgm);
+        apply(L"MainSE",levels.se);
+        Output::send<LogLevel::Normal>(STR("[DynamicTitleScreen] Early profile BGM {}, SE {}. Mixer {}/{}.\n"),
+            levels.bgm,levels.se,volume(L"MainBGM"),volume(L"MainSE"));
+    }
     bool reportProfile{};
     void loadAudio() {
         wchar_t value[96]{};
@@ -117,6 +161,8 @@ class DynamicTitleScreen final : public CppUserModBase {
     }
     void initAudio(AGameModeBase* mode) {
         bool title=mode && mode->GetFullName().find(L"/Game/Product/Map/Title/LV_Title.")!=StringType::npos;
+        if(audio.tracking || audio.pending.valid()) attempted=true;
+        loading=false;
         audio.enter(title);
         if(title) reportProfile=true;
         if(!title) return;
@@ -127,30 +173,35 @@ class DynamicTitleScreen final : public CppUserModBase {
             Output::send<LogLevel::Warning>(STR("[DynamicTitleScreen] QuietTitle unavailable.\n"));
             return;
         }
-        apply(L"MainBGM",audio.saved.bgm,true);
-        apply(L"MainSE",audio.saved.se,true);
-        Output::send<LogLevel::Normal>(STR("[DynamicTitleScreen] QuietTitle applied BGM {}, SE {}.\n"),audio.saved.bgm,audio.saved.se);
+        apply(L"MainBGM",audio.target.bgm,true);
+        apply(L"MainSE",audio.target.se,true);
+        Output::send<LogLevel::Normal>(STR("[DynamicTitleScreen] QuietTitle applied BGM {}, SE {}.\n"),audio.target.bgm,audio.target.se);
     }
     void updateAudio(UEngine* engine,UObject* title, ULONGLONG now) {
         if(audio.applying) {
             bool visible=query(title,L"IsInViewport");
             bool prompt=visible && query(child(title,L"PressStart"),L"IsVisible");
             audio.observeMenu(now,prompt,visible && query(child(title,L"Menu"),L"IsVisible"));
-            // The profile can be applied before the menu becomes visible.
-            if(audio.applying && (!audio.seen || prompt)) {
-                apply(L"MainBGM",audio.saved.bgm);
-                apply(L"MainSE",audio.saved.se);
+            if(audio.applying && (prompt || !audio.seen)) {
+                apply(L"MainBGM",audio.target.bgm);
+                apply(L"MainSE",audio.target.se);
+                return;
             }
-        } else if(audio.tracking && now>=audio.nextSample) {
-            // Before confirmation even the save object contains full-volume defaults.
-            Levels profile{-1,-1};
-            bool loaded=profileLevels(engine,profile);
-            if(!loaded) profile={-1,-1};
-            if(audio.sample(now,profile)) saveAudio();
-            if(loaded && reportProfile) {
-                Output::send<LogLevel::Normal>(STR("[DynamicTitleScreen] Profile BGM {}, SE {}.\n"),profile.bgm,profile.se);
-                reportProfile=false;
-            }
+        }
+        bool protect=audio.applying || audio.waiting;
+        if(!protect && now<audio.nextSample) return;
+        Levels live{-1,-1};
+        if(!profileLevels(engine,live)) live={-1,-1};
+        if(protect) audio.transition(live);
+        if(audio.sample(now,live)) saveAudio();
+        if(protect) {
+            apply(L"MainBGM",audio.target.bgm);
+            apply(L"MainSE",audio.target.se);
+        }
+        if(audio.tracking && !audio.waiting && live.valid() && reportProfile) {
+            Output::send<LogLevel::Normal>(STR("[DynamicTitleScreen] Profile BGM {}, SE {}. Mixer {}/{}.\n"),
+                live.bgm,live.se,volume(L"MainBGM"),volume(L"MainSE"));
+            reportProfile=false;
         }
     }
     Motion motion{};
@@ -188,10 +239,12 @@ class DynamicTitleScreen final : public CppUserModBase {
     }
     void update(UEngine* engine,float dt) {
         auto now=GetTickCount64();
-        if((!audio.applying && now<nextCheck) || !engine || !std::isfinite(dt)) return;
+        if((!audio.applying && !audio.waiting && now<nextCheck) || !engine || !std::isfinite(dt)) return;
         auto client=child(engine,L"GameViewport");
         auto mode=child(child(client,L"World"),L"AuthorityGameMode");
-        auto title=child(child(mode,L"m_state_actor"),L"m_title_widget");
+        auto actor=child(mode,L"m_state_actor");
+        preload(engine,actor);
+        auto title=child(actor,L"m_title_widget");
         if(audio.applying || audio.tracking) updateAudio(engine,title,now);
         if(now<nextCheck) return;
         auto bg=title && title->GetClassPrivate()->GetName()==L"WBP_TitleWidget_C"?child(title,L"bg"):nullptr;
@@ -220,8 +273,9 @@ class DynamicTitleScreen final : public CppUserModBase {
         bg->ProcessEvent(set,&transform);
     }
 public:
-    DynamicTitleScreen(){ ModName=STR("DynamicTitleScreen"); ModVersion=STR("1.2.0"); }
+    DynamicTitleScreen(){ ModName=STR("DynamicTitleScreen"); ModVersion=STR("1.2.1"); }
     ~DynamicTitleScreen() override {
+        if(travelHook) Hook::UnregisterCallback(travelHook);
         if(initHook) Hook::UnregisterCallback(initHook);
         if(hook) Hook::UnregisterCallback(hook);
     }
@@ -234,10 +288,17 @@ public:
             hook=Hook::RegisterEngineTickPostCallback([this](Hook::TCallbackIterationData<void>&,UEngine* engine,float dt,bool idle){
                 if(!idle) update(engine,dt);
             },{false,false,STR("DynamicTitleScreen"),STR("TitleMotion")});
-        if(hook && settings.quietTitle)
+        if(hook && settings.quietTitle) {
+            travelHook=Hook::RegisterLoadMapPreCallback([this](Hook::TCallbackIterationData<bool>&,UEngine* engine,
+                    FWorldContext&,const FURL&,UPendingNetGame*,FString&){
+                Levels live{-1,-1};
+                if(audio.tracking && profileLevels(engine,live)) audio.beforeTravel(live);
+                else audio.beforeTravel({-1,-1});
+            },{false,false,STR("DynamicTitleScreen"),STR("TitleProfile")});
             initHook=Hook::RegisterInitGameStatePostCallback([this](Hook::TCallbackIterationData<void>&,AGameModeBase* mode){
                 initAudio(mode);
             },{false,false,STR("DynamicTitleScreen"),STR("QuietTitle")});
+        }
         if(!hook) Output::send<LogLevel::Warning>(STR("[DynamicTitleScreen] Missing UMG library or engine tick.\n"));
     }
 };

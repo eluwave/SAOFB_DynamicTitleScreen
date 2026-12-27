@@ -40,16 +40,13 @@ For **mouse movement only**, set `IdleDrift=false`, `EntranceAnimation=false` an
 
 ## Title audio
 
-QuietTitle applies the last known music and effects levels as soon as the title level initializes, including after `open LV_Title`. The confirmation sound plays at the effects level. Voices are unchanged.
+QuietTitle reads the active profile before map travel so that `open LV_Title` can use recent changes immediately. On a cold start it applies the last known music and effects levels as soon as the title level initializes. The confirmation sound plays at the effects level. Voices are unchanged.
 
-The game reports full-volume defaults until you confirm the prompt. After the menu opens, the mod reads the music and effects settings from the loaded save profile and remembers them in `audio.ini` beside `config.ini`. It never edits your save. On a fresh install without cached levels, both start at zero until the game loads your settings. To supply initial levels yourself, use two numbers from 0 to 1 in music, effects order. For example, for both sliders at 1 out of 10, use
+On the tested Steam 1.9.0 executable, QuietTitle asks the game's native save loader for your profile once during the opening sequence. It keeps the selected levels through the normal reload after confirmation. The mod does not write to the save file.
 
-```ini
-[Title]
-Levels=0.1 0.1
-```
+The mod remembers stable menu levels in `audio.ini` beside `config.ini`. These levels cover the initial wait, unsupported builds and failed loads. Without a cache, both channels start silent. If both channels report 100%, the mod waits for normal confirmation because an empty profile has the same values.
 
-Search `UE4SS.log` for `QuietTitle applied` to see the startup levels.
+Search `UE4SS.log` for `Early profile` to check the mixer before the prompt and `Profile BGM` to check it after confirmation.
 
 ## Build from source
 

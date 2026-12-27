@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.2.1
+
+- On Steam 1.9.0, QuietTitle now uses the game's own save loader during the opening sequence. Your saved music and sound effect volumes can take effect before **Press Any Button**, even on a fresh install.
+- Fixed a brief volume spike when confirming the title prompt while the game reloads your profile.
+- Returning to the title screen with `open LV_Title` now picks up recent volume changes immediately.
+- QuietTitle keeps the last known levels as a fallback while loading or on unsupported builds. Without cached levels, both channels start silent.
+
 ## 1.2.0
 
 - Title music now plays at its last saved volume during **Press Any Button**. A setting of zero keeps it silent.
